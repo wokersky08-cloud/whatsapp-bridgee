@@ -297,7 +297,7 @@ async function humanSend(botId, jid, text, images = []) {
   await sleep(HUMAN.minGapPerChat);
 }
 
-const BRIDGE_VERSION = "2026.08.29-media";
+const BRIDGE_VERSION = "2026.08.29-sendguard";
 app.get("/health", (_req, res) => res.json({ ok: true, version: BRIDGE_VERSION }));
 
 
@@ -329,11 +329,20 @@ app.post("/session/:botId/send", auth, async (req, res) => {
   if (!s.sock || s.status !== "connected") {
     return res.status(409).json({ error: "сессия қосылмаған" });
   }
+  // Reject up front when the burst guard is full, otherwise the app would
+  // record a reply that this bridge silently drops in the background.
+  const meta = sendMeta(req.params.botId);
+  const now = Date.now();
+  meta.hourly = meta.hourly.filter((t) => now - t < 3600_000);
+  if (meta.hourly.length >= HUMAN.maxPerHour) {
+    return res.status(429).json({ error: "бридждің сағаттық лимиті толды" });
+  }
   const jid = String(chatId).includes("@") ? String(chatId) : `${chatId}@s.whatsapp.net`;
   // Reply the way a person would: read the chat, think, type, send in pieces.
   // Answering instantly and in one blob is the strongest bot signal WhatsApp
   // looks at, so the actual delivery happens off the request cycle.
   res.json({ ok: true, queued: true });
+
   enqueueHumanSend(req.params.botId, jid, String(text || ""), photos).catch((e) =>
     logger.error({ e }, "human send failed"),
   );
