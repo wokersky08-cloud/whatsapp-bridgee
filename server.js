@@ -160,15 +160,15 @@ async function startSession(botId) {
 // ---------------------------------------------------------------------------
 
 const HUMAN = {
-  readDelay: [1200, 3500],        // pause before marking the chat as read
-  thinkDelay: [1500, 4500],       // pause before starting to type
-  typeCharMs: [45, 90],           // typing speed per character
-  minTypeMs: 1500,
-  maxTypeMs: 14000,
-  betweenChunks: [900, 2200],     // pause between separate bubbles
+  readDelay: [200, 600],          // short pause before marking the chat as read
+  thinkDelay: [300, 900],         // keep presence natural without making customers wait
+  typeCharMs: [8, 18],            // fast mobile typing simulation
+  minTypeMs: 250,
+  maxTypeMs: 2500,
+  betweenChunks: [200, 500],      // short pause between separate bubbles
   chunkChars: 320,                // split longer answers into bubbles
-  minGapPerChat: 4000,            // never send two bubbles back-to-back
-  globalMinGap: 1200,             // spacing across all chats
+  minGapPerChat: 250,
+  globalMinGap: 250,
   // Reply-only bot (traffic comes from Click-to-WhatsApp ads), so the cap is a
   // burst guard, not a throttle: inbound-initiated chats are low ban risk.
   maxPerHour: 300,                // outgoing message cap per session
@@ -189,21 +189,27 @@ function sendMeta(botId) {
 function splitIntoBubbles(text) {
   const trimmed = text.trim();
   if (trimmed.length <= HUMAN.chunkChars) return [trimmed];
-  // Prefer natural breaks (blank lines, then sentences) so bubbles read like
-  // someone typing thoughts one after another.
-  const paragraphs = trimmed.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  // Prefer line breaks (price lists use one product per line), then split any
+  // oversized line so WhatsApp never receives a single giant bubble.
+  const paragraphs = trimmed.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   const bubbles = [];
   let current = "";
   for (const part of paragraphs) {
-    if (!current) current = part;
-    else if (current.length + part.length + 2 <= HUMAN.chunkChars) current += "\n\n" + part;
+    if (part.length > HUMAN.chunkChars) {
+      if (current) bubbles.push(current);
+      current = "";
+      for (let i = 0; i < part.length; i += HUMAN.chunkChars) {
+        bubbles.push(part.slice(i, i + HUMAN.chunkChars));
+      }
+    } else if (!current) current = part;
+    else if (current.length + part.length + 1 <= HUMAN.chunkChars) current += "\n" + part;
     else {
       bubbles.push(current);
       current = part;
     }
   }
   if (current) bubbles.push(current);
-  return bubbles.slice(0, 4);
+  return bubbles.slice(0, 12);
 }
 
 function typingDuration(text) {
@@ -256,7 +262,7 @@ async function humanSend(botId, jid, text, images = []) {
       try {
         await s.sock.sendPresenceUpdate("composing", jid);
       } catch { /* ignore */ }
-      await sleep(rand(1200, 2600));
+      await sleep(rand(250, 650));
       const useCaption = i === 0 && caption && caption.length <= 900;
       await s.sock.sendMessage(jid, { image: buffer, ...(useCaption ? { caption } : {}) });
       if (useCaption) caption = "";
@@ -297,7 +303,7 @@ async function humanSend(botId, jid, text, images = []) {
   await sleep(HUMAN.minGapPerChat);
 }
 
-const BRIDGE_VERSION = "2026.08.29-sendguard";
+const BRIDGE_VERSION = "2026.08.31-fast-price";
 app.get("/health", (_req, res) => res.json({ ok: true, version: BRIDGE_VERSION }));
 
 
