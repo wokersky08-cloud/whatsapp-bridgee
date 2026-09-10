@@ -160,15 +160,15 @@ async function startSession(botId) {
 // ---------------------------------------------------------------------------
 
 const HUMAN = {
-  readDelay: [200, 600],          // short pause before marking the chat as read
-  thinkDelay: [300, 900],         // keep presence natural without making customers wait
-  typeCharMs: [8, 18],            // fast mobile typing simulation
-  minTypeMs: 250,
-  maxTypeMs: 2500,
-  betweenChunks: [200, 500],      // short pause between separate bubbles
+  readDelay: [100, 250],          // short pause before marking the chat as read
+  thinkDelay: [150, 400],         // keep presence natural without making customers wait
+  typeCharMs: [5, 12],            // fast mobile typing simulation
+  minTypeMs: 150,
+  maxTypeMs: 1500,
+  betweenChunks: [120, 300],      // short pause between separate bubbles
   chunkChars: 900,                // split longer answers into bubbles
-  minGapPerChat: 250,
-  globalMinGap: 250,
+  minGapPerChat: 100,
+  globalMinGap: 150,
   // Reply-only bot (traffic comes from Click-to-WhatsApp ads), so the cap is a
   // burst guard, not a throttle: inbound-initiated chats are low ban risk.
   maxPerHour: 300,                // outgoing message cap per session
@@ -255,32 +255,43 @@ async function humanSend(botId, jid, text, images = []) {
   const sinceLast = Date.now() - meta.lastSend;
   if (sinceLast < HUMAN.globalMinGap) await sleep(HUMAN.globalMinGap - sinceLast);
 
-  await sleep(rand(HUMAN.readDelay[0], HUMAN.readDelay[1]));
-  try {
-    await s.sock.sendPresenceUpdate("available", jid);
-  } catch { /* presence is best-effort */ }
-  await sleep(rand(HUMAN.thinkDelay[0], HUMAN.thinkDelay[1]));
-
-  // Photos first, like a person snapping and sending pictures before talking.
   const photos = (images || []).slice(0, 8);
   let caption = String(text || "").trim();
-  for (let i = 0; i < photos.length; i++) {
+  const photosOnly = photos.length > 0 && !caption;
+
+  // Photo-only replies go out immediately: there is nothing to "type".
+  if (!photosOnly) {
+    await sleep(rand(HUMAN.readDelay[0], HUMAN.readDelay[1]));
     try {
-      const buffer = await fetchImage(photos[i]);
+      await s.sock.sendPresenceUpdate("available", jid);
+    } catch { /* presence is best-effort */ }
+    await sleep(rand(HUMAN.thinkDelay[0], HUMAN.thinkDelay[1]));
+  }
+
+  if (photos.length) {
+    // Download every photo at once instead of one-by-one.
+    const buffers = await Promise.all(
+      photos.map((url) => fetchImage(url).catch((e) => {
+        logger.error({ e, url }, "image fetch failed");
+        return null;
+      })),
+    );
+    for (let i = 0; i < buffers.length; i++) {
+      const buffer = buffers[i];
+      if (!buffer) continue;
       try {
-        await s.sock.sendPresenceUpdate("composing", jid);
-      } catch { /* ignore */ }
-      await sleep(rand(250, 650));
-      const useCaption = i === 0 && caption && caption.length <= 900;
-      await s.sock.sendMessage(jid, { image: buffer, ...(useCaption ? { caption } : {}) });
-      if (useCaption) caption = "";
-      meta.lastSend = Date.now();
-      meta.hourly.push(meta.lastSend);
-      await sleep(rand(HUMAN.betweenChunks[0], HUMAN.betweenChunks[1]));
-    } catch (e) {
-      logger.error({ e, url: photos[i] }, "image send failed");
+        const useCaption = i === 0 && caption && caption.length <= 900;
+        await s.sock.sendMessage(jid, { image: buffer, ...(useCaption ? { caption } : {}) });
+        if (useCaption) caption = "";
+        meta.lastSend = Date.now();
+        meta.hourly.push(meta.lastSend);
+        if (i < buffers.length - 1) await sleep(rand(80, 180));
+      } catch (e) {
+        logger.error({ e, url: photos[i] }, "image send failed");
+      }
     }
   }
+
 
   if (!caption) {
     await sleep(HUMAN.minGapPerChat);
