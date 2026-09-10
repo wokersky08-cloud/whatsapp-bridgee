@@ -166,7 +166,7 @@ const HUMAN = {
   minTypeMs: 250,
   maxTypeMs: 2500,
   betweenChunks: [200, 500],      // short pause between separate bubbles
-  chunkChars: 320,                // split longer answers into bubbles
+  chunkChars: 900,                // split longer answers into bubbles
   minGapPerChat: 250,
   globalMinGap: 250,
   // Reply-only bot (traffic comes from Click-to-WhatsApp ads), so the cap is a
@@ -209,7 +209,15 @@ function splitIntoBubbles(text) {
     }
   }
   if (current) bubbles.push(current);
-  return bubbles.slice(0, 12);
+  // Never drop the tail of a long price list: if there are more pieces than we
+  // want to send as separate bubbles, merge the remainder into the last ones.
+  const MAX_BUBBLES = 40;
+  if (bubbles.length > MAX_BUBBLES) {
+    const head = bubbles.slice(0, MAX_BUBBLES - 1);
+    head.push(bubbles.slice(MAX_BUBBLES - 1).join("\n"));
+    return head;
+  }
+  return bubbles;
 }
 
 function typingDuration(text) {
